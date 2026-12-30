@@ -8,10 +8,9 @@
 // shared web UI assets for OIDC-protected thorsphere Cloud Run web frontends.
 // It is intentionally free of application-specific domain logic.
 //
-// Security helpers apply baseline response headers (SetSecurityHeaders,
-// SetDocumentHeaders, DefaultCSP, DefaultHSTS) and enforce browser same-origin
-// checks using Fetch Metadata and Origin headers (SameOriginConfig,
-// IsSameOriginRequest, RequireSameOrigin).
+// Document header helpers (SetDocumentHeaders, DefaultCSP) layer
+// Cross-Origin-Opener-Policy and strict Content-Security-Policy headers onto
+// lpsrv.SetSecurityHeaders.
 //
 // Shell registration (Register, Config, Asset) validates configuration and
 // loads assets before mutating the ServeMux, mounting an unauthenticated health
