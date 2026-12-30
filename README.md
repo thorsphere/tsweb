@@ -63,7 +63,7 @@ func main() {
 		IssuerURL:     "https://id.example.com",
 		ClientID:      "my-app",
 		ClientSecret:  "replace-with-secret",
-		RedirectURL:   "https://app.example.com/auth/callback",
+		RedirectURL:   "https://app.example.com/id/callback",
 		SessionSecret: "replace-with-base64-secret",
 	})
 	if err != nil {
@@ -120,9 +120,9 @@ func main() {
 | `AppName` | `string` | `"thorsphere"` | Display name rendered (HTML-escaped) on the signed-out page. |
 | `Auth` | `*tsoidc.Authenticator` | *(required)* | Initialized OIDC authenticator used for auth routes and private asset protection. |
 | `HealthPath` | `string` | `DefaultHealthPath` (`"/web/healthz"`) | Unauthenticated `GET` liveness probe route. |
-| `LoginPath` | `string` | `DefaultLoginPath` (`"/auth/login"`) | `GET` route initiating the OIDC authorization code flow. |
-| `CallbackPath` | `string` | `DefaultCallbackPath` (`"/auth/callback"`) | `GET` route handling the OIDC authorization code callback. |
-| `LogoutPath` | `string` | `DefaultLogoutPath` (`"/auth/logout"`) | `POST` route terminating the local session cookie. |
+| `LoginPath` | `string` | `DefaultLoginPath` (`"/id/login"`) | `GET` route initiating the OIDC authorization code flow. |
+| `CallbackPath` | `string` | `DefaultCallbackPath` (`"/id/callback"`) | `GET` route handling the OIDC authorization code callback. |
+| `LogoutPath` | `string` | `DefaultLogoutPath` (`"/id/logout"`) | `POST` route terminating the local session cookie. |
 | `SignedOutPath` | `string` | `DefaultSignedOutPath` (`"/signed-out"`) | `GET` route serving the shared signed-out landing page. |
 | `CSSPath` | `string` | `SharedCSSPath` (`"/assets/tsweb.css"`) | `GET` route serving the shared base stylesheet. |
 | `FaviconPath` | `string` | `SharedFaviconPath` (`"/assets/favicon.svg"`) | `GET` route serving the default SVG favicon. |
@@ -154,9 +154,9 @@ All route paths must be root-relative (starting with a single `/`, not `//`) and
 | Constant | Value |
 | --- | --- |
 | `DefaultHealthPath` | `"/web/healthz"` |
-| `DefaultLoginPath` | `"/auth/login"` |
-| `DefaultCallbackPath` | `"/auth/callback"` |
-| `DefaultLogoutPath` | `"/auth/logout"` |
+| `DefaultLoginPath` | `"/id/login"` |
+| `DefaultCallbackPath` | `"/id/callback"` |
+| `DefaultLogoutPath` | `"/id/logout"` |
 | `DefaultSignedOutPath` | `"/signed-out"` |
 | `SharedCSSPath` | `"/assets/tsweb.css"` |
 | `SharedFaviconPath` | `"/assets/favicon.svg"` |
