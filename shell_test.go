@@ -27,7 +27,7 @@ func newTestAuth(t *testing.T) *tsoidc.Authenticator {
 		IssuerURL:     "https://id.example.com",
 		ClientID:      "test-web",
 		ClientSecret:  "test-secret",
-		RedirectURL:   "https://app.example.com/auth/callback",
+		RedirectURL:   "https://app.example.com/id/callback",
 		SessionSecret: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
 	})
 	if err != nil {
@@ -204,11 +204,11 @@ func TestRegisterValidation(t *testing.T) {
 		},
 		{
 			name: "whitespace in callback path",
-			cfg:  tsweb.Config{Auth: auth, CallbackPath: "/auth/call back"},
+			cfg:  tsweb.Config{Auth: auth, CallbackPath: "/id/call back"},
 		},
 		{
 			name: "backslash in logout path",
-			cfg:  tsweb.Config{Auth: auth, LogoutPath: `/auth\logout`},
+			cfg:  tsweb.Config{Auth: auth, LogoutPath: `/id\logout`},
 		},
 		{
 			name: "protocol-relative css path",
