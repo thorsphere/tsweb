@@ -27,11 +27,11 @@ const (
 	// DefaultHealthPath is the unauthenticated liveness route (prefixed so Google's frontend does not intercept /healthz).
 	DefaultHealthPath = "/web/healthz"
 	// DefaultLoginPath initiates the OIDC authorization code flow.
-	DefaultLoginPath = "/auth/login"
+	DefaultLoginPath = "/id/login"
 	// DefaultCallbackPath handles the OIDC authorization code callback.
-	DefaultCallbackPath = "/auth/callback"
+	DefaultCallbackPath = "/id/callback"
 	// DefaultLogoutPath terminates the local session cookie.
-	DefaultLogoutPath = "/auth/logout"
+	DefaultLogoutPath = "/id/logout"
 	// DefaultSignedOutPath renders the unauthenticated signed-out landing page.
 	DefaultSignedOutPath = "/signed-out"
 	// SharedCSSPath is the URL path for the shared thorsphere base stylesheet.
