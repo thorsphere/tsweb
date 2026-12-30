@@ -38,6 +38,8 @@ const (
 	SharedCSSPath = "/assets/tsweb.css"
 	// SharedFaviconPath is the URL path for the default thorsphere SVG favicon.
 	SharedFaviconPath = "/assets/favicon.svg"
+	// DefaultPublicCacheControl is the Cache-Control header applied to public static assets when unspecified.
+	DefaultPublicCacheControl = "public, max-age=300"
 )
 
 // sharedAssets holds the reusable CSS, favicon, and signed-out page template.
@@ -47,11 +49,12 @@ var sharedAssets embed.FS
 
 // Asset describes one static file mounted on a web frontend ServeMux.
 type Asset struct {
-	Route       string // The ServeMux path pattern (e.g. "/{$}" or "/assets/app.js").
-	FS          fs.FS  // The filesystem containing File.
-	File        string // The file path inside FS.
-	ContentType string // The HTTP Content-Type header sent with the file.
-	Public      bool   // Whether the asset is accessible without an OIDC session.
+	Route        string // The ServeMux path pattern (e.g. "/{$}" or "/assets/app.js").
+	FS           fs.FS  // The filesystem containing File.
+	File         string // The file path inside FS.
+	ContentType  string // The HTTP Content-Type header sent with the file.
+	CacheControl string // Optional Cache-Control header; defaults to DefaultPublicCacheControl for public assets and "no-store" for private assets.
+	Public       bool   // Whether the asset is accessible without an OIDC session.
 }
 
 // Config configures the reusable thorsphere web shell registered on a ServeMux.
@@ -63,14 +66,18 @@ type Config struct {
 	CallbackPath  string                // Optional override for DefaultCallbackPath.
 	LogoutPath    string                // Optional override for DefaultLogoutPath.
 	SignedOutPath string                // Optional override for DefaultSignedOutPath.
+	CSSPath       string                // Optional override for SharedCSSPath.
+	FaviconPath   string                // Optional override for SharedFaviconPath.
 	CSP           string                // Optional override for DefaultCSP.
 	Assets        []Asset               // App-specific static assets (index.html, app.js, optional overrides).
 }
 
 // signedOutData holds template variables for the shared signed-out page.
 type signedOutData struct {
-	AppName   string // Display name of the application.
-	LoginPath string // OIDC login path for the "Sign in" button.
+	AppName     string // Display name of the application.
+	LoginPath   string // OIDC login path for the "Sign in" button.
+	CSSPath     string // Stylesheet URL path linked by the signed-out page.
+	FaviconPath string // Favicon URL path linked by the signed-out page.
 }
 
 // Register mounts the shared thorsphere web shell onto mux:
@@ -96,6 +103,8 @@ func Register(mux *http.ServeMux, cfg Config) error {
 	callbackPath := defaultString(cfg.CallbackPath, DefaultCallbackPath)
 	logoutPath := defaultString(cfg.LogoutPath, DefaultLogoutPath)
 	signedOutPath := defaultString(cfg.SignedOutPath, DefaultSignedOutPath)
+	cssPath := defaultString(cfg.CSSPath, SharedCSSPath)
+	faviconPath := defaultString(cfg.FaviconPath, SharedFaviconPath)
 	appName := defaultString(cfg.AppName, "thorsphere")
 
 	// Validate resolved route paths before registering handlers so ServeMux cannot panic
@@ -109,6 +118,8 @@ func Register(mux *http.ServeMux, cfg Config) error {
 		{name: "callback path", path: callbackPath},
 		{name: "logout path", path: logoutPath},
 		{name: "signed-out path", path: signedOutPath},
+		{name: "css path", path: cssPath},
+		{name: "favicon path", path: faviconPath},
 	} {
 		// Return an error if the route path is invalid.
 		if err := validateRoutePath(entry.name, entry.path); err != nil {
@@ -117,14 +128,20 @@ func Register(mux *http.ServeMux, cfg Config) error {
 	}
 
 	// Render the shared signed-out page before mutating mux.
-	signedOutHTML, err := renderSignedOutPage(signedOutData{AppName: appName, LoginPath: loginPath})
+	signedOutHTML, err := renderSignedOutPage(signedOutData{
+		AppName:     appName,
+		LoginPath:   loginPath,
+		CSSPath:     cssPath,
+		FaviconPath: faviconPath,
+	})
 	if err != nil {
 		return err
 	}
 
 	// Prepare and validate caller-supplied assets before mutating mux.
 	prepared := make([]preparedAsset, 0, len(cfg.Assets)+2)
-	// Track whether the caller provides a custom favicon.
+	// Track whether the caller provides a custom CSS or favicon override.
+	hasCustomCSS := false
 	hasCustomFavicon := false
 	for _, asset := range cfg.Assets {
 		// Load and validate each caller-supplied asset.
@@ -132,35 +149,43 @@ func Register(mux *http.ServeMux, cfg Config) error {
 		if err != nil {
 			return err
 		}
+		// Detect custom CSS overrides using the normalized route.
+		if pa.route == cssPath {
+			hasCustomCSS = true
+		}
 		// Detect custom favicon overrides using the normalized route.
-		if pa.route == SharedFaviconPath {
+		if pa.route == faviconPath {
 			hasCustomFavicon = true
 		}
 		// Append the prepared asset to the registration list.
 		prepared = append(prepared, pa)
 	}
 
-	// Prepare the shared base stylesheet (public so the signed-out page can style itself).
-	cssAsset, err := prepareAsset(Asset{
-		Route:       SharedCSSPath,
-		FS:          sharedAssets,
-		File:        "assets/tsweb.css",
-		ContentType: "text/css; charset=utf-8",
-		Public:      true,
-	})
-	if err != nil {
-		return err
+	// Prepare the shared base stylesheet when the app did not supply its own.
+	if !hasCustomCSS {
+		cssAsset, err := prepareAsset(Asset{
+			Route:        cssPath,
+			FS:           sharedAssets,
+			File:         "assets/tsweb.css",
+			ContentType:  "text/css; charset=utf-8",
+			CacheControl: DefaultPublicCacheControl,
+			Public:       true,
+		})
+		if err != nil {
+			return err
+		}
+		prepared = append(prepared, cssAsset)
 	}
-	prepared = append(prepared, cssAsset)
 
 	// Prepare the default thorsphere favicon when the app did not supply its own.
 	if !hasCustomFavicon {
 		faviconAsset, err := prepareAsset(Asset{
-			Route:       SharedFaviconPath,
-			FS:          sharedAssets,
-			File:        "assets/favicon.svg",
-			ContentType: "image/svg+xml",
-			Public:      true,
+			Route:        faviconPath,
+			FS:           sharedAssets,
+			File:         "assets/favicon.svg",
+			ContentType:  "image/svg+xml",
+			CacheControl: DefaultPublicCacheControl,
+			Public:       true,
 		})
 		if err != nil {
 			return err
@@ -181,12 +206,12 @@ func Register(mux *http.ServeMux, cfg Config) error {
 	mux.HandleFunc("GET "+callbackPath, cfg.Auth.HandleCallback)
 	mux.HandleFunc("POST "+logoutPath, cfg.Auth.HandleLogout)
 	// Register the shared signed-out page.
-	mux.Handle("GET "+signedOutPath, StaticBytesHandler("text/html; charset=utf-8", signedOutHTML, cfg.CSP))
+	mux.Handle("GET "+signedOutPath, StaticBytesHandler("text/html; charset=utf-8", signedOutHTML, cfg.CSP, "no-store"))
 
 	// Register all validated static assets.
 	for _, pa := range prepared {
 		// Build the immutable static response handler.
-		h := StaticBytesHandler(pa.contentType, pa.data, cfg.CSP)
+		h := StaticBytesHandler(pa.contentType, pa.data, cfg.CSP, pa.cacheControl)
 		// Register directly when public, or wrap with OIDC session enforcement.
 		if pa.public {
 			mux.Handle("GET "+pa.route, h)
@@ -218,16 +243,20 @@ func RedirectToLogin(loginPath string) (http.HandlerFunc, error) {
 }
 
 // StaticBytesHandler returns an immutable http.Handler serving data with
-// contentType and strict document security headers.
-func StaticBytesHandler(contentType string, data []byte, csp string) http.Handler {
+// contentType, strict document security headers, and cacheControl (defaulting
+// to "no-store" when blank).
+func StaticBytesHandler(contentType string, data []byte, csp, cacheControl string) http.Handler {
 	// Defensively copy data so callers cannot mutate the served bytes.
 	body := append([]byte(nil), data...)
 	// Normalize contentType so blank values fall back to a safe binary type.
 	ct := defaultString(contentType, "application/octet-stream")
+	// Normalize cacheControl so blank values fail closed to non-cacheable.
+	cc := defaultString(cacheControl, "no-store")
 	// Return the static response handler.
 	return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		// Apply strict security and CSP headers.
 		SetDocumentHeaders(w, csp)
+		w.Header().Set("Cache-Control", cc)
 		w.Header().Set("Content-Type", ct)
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write(body)
@@ -236,10 +265,11 @@ func StaticBytesHandler(contentType string, data []byte, csp string) http.Handle
 
 // preparedAsset holds validated metadata and bytes for a static asset ready to mount.
 type preparedAsset struct {
-	route       string // The normalized ServeMux path pattern.
-	contentType string // The HTTP Content-Type header value.
-	data        []byte // The asset bytes read from its source filesystem.
-	public      bool   // Whether the asset is served without an OIDC session.
+	route        string // The normalized ServeMux path pattern.
+	contentType  string // The HTTP Content-Type header value.
+	cacheControl string // The HTTP Cache-Control header value.
+	data         []byte // The asset bytes read from its source filesystem.
+	public       bool   // Whether the asset is served without an OIDC session.
 }
 
 // prepareAsset validates asset and reads its bytes from asset.FS.
@@ -275,12 +305,19 @@ func prepareAsset(asset Asset) (preparedAsset, error) {
 	}
 	// Fall back to a safe binary type when inference yields no match.
 	contentType = defaultString(contentType, "application/octet-stream")
+	// Resolve cache policy, allowing public assets to be cached while private assets stay no-store.
+	defaultCC := "no-store"
+	if asset.Public {
+		defaultCC = DefaultPublicCacheControl
+	}
+	cacheControl := defaultString(asset.CacheControl, defaultCC)
 	// Return the validated asset ready for registration.
 	return preparedAsset{
-		route:       route,
-		contentType: contentType,
-		data:        data,
-		public:      asset.Public,
+		route:        route,
+		contentType:  contentType,
+		cacheControl: cacheControl,
+		data:         data,
+		public:       asset.Public,
 	}, nil
 }
 
