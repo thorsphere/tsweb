@@ -15,8 +15,7 @@ Reusable, security-hardened HTTP building blocks and shared web UI assets for OI
 
 ## Features
 
-- **Baseline security headers:** `SetSecurityHeaders` and `SetDocumentHeaders` apply `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `Cross-Origin-Resource-Policy: same-origin`, `Cross-Origin-Opener-Policy: same-origin` (documents), `Strict-Transport-Security`, and strict `Content-Security-Policy` headers.
-- **Same-origin CSRF protection:** `IsSameOriginRequest` and `RequireSameOrigin` validate browser `Sec-Fetch-Site` Fetch Metadata and `Origin` headers against either `r.Host` or an explicit `AllowedOrigins` allowlist. Validation fails closed when requests are `nil`, lack both headers, or carry duplicate, empty, or malformed headers.
+- **Document security headers:** `SetDocumentHeaders` applies baseline headers via `lpsrv.SetSecurityHeaders` (`Cache-Control: no-store`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `Cross-Origin-Resource-Policy: same-origin`, `Strict-Transport-Security`) plus `Cross-Origin-Opener-Policy: same-origin` and strict `Content-Security-Policy` headers.
 - **Web shell registration:** `Register` validates all configuration and reads all embedded and caller-supplied assets before mutating the `http.ServeMux`, so errors leave the router unchanged.
 - **OIDC lifecycle routes:** Mounts login (`GET`), callback (`GET`), and logout (`POST`) handlers from [`tsoidc`](https://github.com/thorsphere/tsoidc) and wraps non-public static assets with session enforcement redirecting unauthenticated requests to login.
 - **Unauthenticated health probe:** Mounts `lpsrv.HealthHandler()` on `/web/healthz` by default (prefixed so Google's frontend does not intercept `/healthz`).
@@ -41,7 +40,7 @@ go get github.com/thorsphere/tsweb
 
 ### Usage
 
-Register the web shell on an `http.ServeMux` alongside an initialized `*tsoidc.Authenticator`, and protect state-changing browser API endpoints with `RequireSameOrigin`:
+Register the web shell on an `http.ServeMux` alongside an initialized `*tsoidc.Authenticator`, and protect state-changing browser API endpoints with `lpsrv.RequireSameOrigin`:
 
 ```go
 package main
@@ -51,6 +50,7 @@ import (
 	"log"
 	"net/http"
 
+	"github.com/thorsphere/lpsrv"
 	"github.com/thorsphere/tsoidc"
 	"github.com/thorsphere/tsweb"
 )
@@ -94,9 +94,9 @@ func main() {
 		log.Fatal(err)
 	}
 
-	apiHandler, err := tsweb.RequireSameOrigin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	apiHandler, err := lpsrv.RequireSameOrigin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
-	}), tsweb.SameOriginConfig{
+	}), lpsrv.SameOriginConfig{
 		AllowedOrigins: []string{"https://app.example.com"},
 		RequireHTTPS:   true,
 	})
@@ -142,13 +142,6 @@ All route paths must be root-relative (starting with a single `/`, not `//`) and
 | `CacheControl` | `string` | `DefaultPublicCacheControl` if `Public`, else `"no-store"` | HTTP `Cache-Control` header sent with the file. |
 | `Public` | `bool` | `false` | When `true`, serves the asset without an OIDC session. |
 
-### `SameOriginConfig`
-
-| Field | Type | Default | Description |
-| --- | --- | --- | --- |
-| `AllowedOrigins` | `[]string` | `nil` (match `r.Host`) | Explicit bare `http://` or `https://` origins (`scheme://host[:port]`) trusted instead of `r.Host`. |
-| `RequireHTTPS` | `bool` | `false` | When `true`, rejects `http` `Origin` headers and `http` allowlist entries even when `r.TLS == nil`. |
-
 ### Defaults
 
 | Constant | Value |
@@ -162,18 +155,16 @@ All route paths must be root-relative (starting with a single `/`, not `//`) and
 | `SharedFaviconPath` | `"/assets/favicon.svg"` |
 | `DefaultPublicCacheControl` | `"public, max-age=300"` |
 | `DefaultCSP` | `"default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"` |
-| `DefaultHSTS` | `"max-age=63072000; includeSubDomains"` |
 
 ---
 
 ## API reference
 
-### Security helpers (`security.go`)
+### Document security headers (`security.go`)
 
-- `SetSecurityHeaders(w http.ResponseWriter)` — Applies baseline non-cacheable, anti-sniffing, anti-framing, referrer-suppressing, CORP, and HSTS headers. No-op when `w` is `nil`.
-- `SetDocumentHeaders(w http.ResponseWriter, csp string)` — Calls `SetSecurityHeaders`, sets `Cross-Origin-Opener-Policy: same-origin`, and applies `csp` (falling back to `DefaultCSP` when blank). No-op when `w` is `nil`.
-- `IsSameOriginRequest(r *http.Request, cfg SameOriginConfig) bool` — Reports whether `r` satisfies same-origin Fetch Metadata and `Origin` checks against `cfg`.
-- `RequireSameOrigin(next http.Handler, cfg SameOriginConfig) (http.Handler, error)` — Validates `next` and `cfg` at construction time, then returns middleware that applies `SetSecurityHeaders` and responds `403 Forbidden` when a request fails same-origin validation.
+- `SetDocumentHeaders(w http.ResponseWriter, csp string)` — Calls `lpsrv.SetSecurityHeaders`, sets `Cross-Origin-Opener-Policy: same-origin`, and applies `csp` (falling back to `DefaultCSP` when blank). No-op when `w` is `nil`.
+
+Baseline response headers (`SetSecurityHeaders`, `DefaultHSTS`) and same-origin CSRF protection (`SameOriginConfig`, `IsSameOriginRequest`, `RequireSameOrigin`) are provided directly by [`lpsrv`](https://github.com/thorsphere/lpsrv).
 
 ### Web shell and static assets (`shell.go`)
 
@@ -189,7 +180,6 @@ The bundled stylesheet wraps all rules in `@layer tsweb` so downstream styleshee
 
 ## Known limitations
 
-- **Browser metadata required for CSRF checks:** `IsSameOriginRequest` and `RequireSameOrigin` fail closed when neither `Sec-Fetch-Site` nor `Origin` is present, so non-browser clients that omit both headers receive `403 Forbidden`.
 - **Startup-time asset loading:** `Register` reads all embedded and caller-supplied assets into memory before registering routes. Updating asset files requires restarting the server or registering on a new `http.ServeMux`.
 - **No built-in session or provider implementation:** `Register` requires an initialized `*tsoidc.Authenticator` and delegates OIDC login, callback, logout, and session enforcement entirely to `tsoidc`.
 - **Single-origin root-relative routes only:** Route and asset paths must start with a single `/` and cannot be full URLs or protocol-relative paths.
