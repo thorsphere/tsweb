@@ -8,13 +8,13 @@ package tsweb_test
 
 // Import packages
 import (
-	"crypto/tls"        // Import crypto/tls to simulate TLS requests in unit tests.
 	"net/http"          // Import net/http for HTTP constants and request builders.
 	"net/http/httptest" // Import httptest for in-memory HTTP handler tests.
 	"strings"           // Import strings to verify rendered HTML content.
 	"testing"           // Import testing for unit tests.
 	"testing/fstest"    // Import testing/fstest for in-memory caller asset filesystems.
 
+	"github.com/thorsphere/lpsrv"  // Import lpsrv to verify baseline security header constants.
 	"github.com/thorsphere/tserr"  // Import tserr for test assertions.
 	"github.com/thorsphere/tsoidc" // Import tsoidc to build a test Authenticator.
 	"github.com/thorsphere/tsweb"  // Import the package under test.
@@ -34,65 +34,6 @@ func newTestAuth(t *testing.T) *tsoidc.Authenticator {
 		t.Fatal(tserr.NilExpected(&tserr.NilExpectedArgs{Op: "NewAuthenticator", Err: err}))
 	}
 	return auth
-}
-
-// TestIsSameOriginRequest verifies browser CSRF metadata, Origin, TLS, and allowlist checks.
-func TestIsSameOriginRequest(t *testing.T) {
-	tests := []struct {
-		name       string                 // Test case label.
-		nilReq     bool                   // Whether to pass a nil request.
-		tls        bool                   // Whether to simulate an incoming TLS connection.
-		host       string                 // Request Host header.
-		fetchSites []string               // Sec-Fetch-Site header values.
-		origins    []string               // Origin header values.
-		cfg        tsweb.SameOriginConfig // Same-origin policy configuration.
-		want       bool                   // Expected same-origin verdict.
-	}{
-		{name: "nil request fails closed", nilReq: true, want: false},
-		{name: "no headers fails closed", host: "crawl.example.com", want: false},
-		{name: "cross-site rejected", host: "crawl.example.com", fetchSites: []string{"cross-site"}, origins: []string{"https://evil.example.com"}, want: false},
-		{name: "same-site rejected", host: "crawl.example.com", fetchSites: []string{"same-site"}, origins: []string{"https://crawl.example.com"}, want: false},
-		{name: "duplicate Sec-Fetch-Site rejected", host: "crawl.example.com", fetchSites: []string{"same-origin", "cross-site"}, want: false},
-		{name: "duplicate Origin rejected", host: "crawl.example.com", origins: []string{"https://crawl.example.com", "https://evil.example.com"}, want: false},
-		{name: "empty Origin header rejected", host: "crawl.example.com", origins: []string{""}, want: false},
-		{name: "empty Host rejected with Origin", host: "", origins: []string{"https://crawl.example.com"}, want: false},
-		{name: "opaque Origin rejected", host: "crawl.example.com", origins: []string{"https:crawl.example.com"}, want: false},
-		{name: "null Origin without Fetch Metadata rejected", host: "crawl.example.com", origins: []string{"null"}, want: false},
-		{name: "mismatched origin rejected", host: "crawl.example.com", fetchSites: []string{"same-origin"}, origins: []string{"https://other.example.com"}, want: false},
-		{name: "same-origin matching origin allowed", host: "crawl.example.com", fetchSites: []string{"same-origin"}, origins: []string{"https://crawl.example.com"}, want: true},
-		{name: "uppercase same-origin and scheme allowed", host: "crawl.example.com", fetchSites: []string{"SAME-ORIGIN"}, origins: []string{"HTTPS://CRAWL.EXAMPLE.COM"}, want: true},
-		{name: "same-origin null origin allowed", host: "crawl.example.com", fetchSites: []string{"same-origin"}, origins: []string{"null"}, want: true},
-		{name: "matching origin without fetch metadata allowed", host: "crawl.example.com", origins: []string{"https://crawl.example.com"}, want: true},
-		{name: "empty Sec-Fetch-Site with matching origin rejected", host: "crawl.example.com", fetchSites: []string{""}, origins: []string{"https://crawl.example.com"}, want: false},
-		{name: "http origin rejected on TLS request", tls: true, host: "crawl.example.com", origins: []string{"http://crawl.example.com"}, want: false},
-		{name: "http origin rejected when RequireHTTPS is true", host: "crawl.example.com", origins: []string{"http://crawl.example.com"}, cfg: tsweb.SameOriginConfig{RequireHTTPS: true}, want: false},
-		{name: "https origin allowed when RequireHTTPS is true", host: "crawl.example.com", origins: []string{"https://crawl.example.com"}, cfg: tsweb.SameOriginConfig{RequireHTTPS: true}, want: true},
-		{name: "allowed origin matches despite proxy host rewrite", host: "internal.run.app", origins: []string{"https://crawl.example.com"}, cfg: tsweb.SameOriginConfig{AllowedOrigins: []string{"https://crawl.example.com"}, RequireHTTPS: true}, want: true},
-		{name: "origin not in allowlist rejected even if matching host", host: "internal.run.app", origins: []string{"https://internal.run.app"}, cfg: tsweb.SameOriginConfig{AllowedOrigins: []string{"https://crawl.example.com"}, RequireHTTPS: true}, want: false},
-		{name: "invalid allowed origin fails closed", host: "crawl.example.com", origins: []string{"https://crawl.example.com"}, cfg: tsweb.SameOriginConfig{AllowedOrigins: []string{"not-an-origin"}}, want: false},
-		{name: "http allowed origin rejected when RequireHTTPS is true", host: "crawl.example.com", origins: []string{"https://crawl.example.com"}, cfg: tsweb.SameOriginConfig{AllowedOrigins: []string{"http://crawl.example.com"}, RequireHTTPS: true}, want: false},
-	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			var req *http.Request
-			if !tc.nilReq {
-				req = httptest.NewRequest(http.MethodPost, "/ui/api/test", nil)
-				req.Host = tc.host
-				if tc.tls {
-					req.TLS = &tls.ConnectionState{}
-				}
-				for _, fs := range tc.fetchSites {
-					req.Header.Add("Sec-Fetch-Site", fs)
-				}
-				for _, o := range tc.origins {
-					req.Header.Add("Origin", o)
-				}
-			}
-			if got := tsweb.IsSameOriginRequest(req, tc.cfg); got != tc.want {
-				t.Errorf("IsSameOriginRequest = %v, want %v", got, tc.want)
-			}
-		})
-	}
 }
 
 // TestRegisterShell verifies shared routes, security headers, signed-out rendering, and app asset mounting.
@@ -143,8 +84,8 @@ func TestRegisterShell(t *testing.T) {
 	if csp := signedOutRec.Header().Get("Content-Security-Policy"); csp != tsweb.DefaultCSP {
 		t.Error(tserr.EqualStr(&tserr.EqualStrArgs{Var: "Content-Security-Policy", Actual: csp, Want: tsweb.DefaultCSP}))
 	}
-	if hsts := signedOutRec.Header().Get("Strict-Transport-Security"); hsts != tsweb.DefaultHSTS {
-		t.Error(tserr.EqualStr(&tserr.EqualStrArgs{Var: "Strict-Transport-Security", Actual: hsts, Want: tsweb.DefaultHSTS}))
+	if hsts := signedOutRec.Header().Get("Strict-Transport-Security"); hsts != lpsrv.DefaultHSTS {
+		t.Error(tserr.EqualStr(&tserr.EqualStrArgs{Var: "Strict-Transport-Security", Actual: hsts, Want: lpsrv.DefaultHSTS}))
 	}
 	if coop := signedOutRec.Header().Get("Cross-Origin-Opener-Policy"); coop != "same-origin" {
 		t.Error(tserr.EqualStr(&tserr.EqualStrArgs{Var: "Cross-Origin-Opener-Policy", Actual: coop, Want: "same-origin"}))
@@ -451,70 +392,36 @@ func TestStaticBytesHandlerImmutability(t *testing.T) {
 	}
 }
 
-// TestRequireSameOrigin verifies middleware validation, security headers, and CSRF enforcement.
-func TestRequireSameOrigin(t *testing.T) {
-	// Wrap a simple 200 handler.
-	okHandler := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusOK)
-	})
-
-	// Nil next handler must return a construction error.
-	if _, err := tsweb.RequireSameOrigin(nil, tsweb.SameOriginConfig{}); err == nil {
-		t.Fatal(tserr.NilFailed("RequireSameOrigin(nil)"))
-	}
-
-	// Invalid AllowedOrigins must return a construction error.
-	if _, err := tsweb.RequireSameOrigin(okHandler, tsweb.SameOriginConfig{AllowedOrigins: []string{"https://app.example.com/path"}}); err == nil {
-		t.Fatal(tserr.NilFailed("RequireSameOrigin(invalid origin)"))
-	}
-
-	// HTTP AllowedOrigins must fail when RequireHTTPS is true.
-	if _, err := tsweb.RequireSameOrigin(okHandler, tsweb.SameOriginConfig{AllowedOrigins: []string{"http://app.example.com"}, RequireHTTPS: true}); err == nil {
-		t.Fatal(tserr.NilFailed("RequireSameOrigin(http with RequireHTTPS)"))
-	}
-
-	// Build valid middleware with an explicit HTTPS allowlist.
-	h, err := tsweb.RequireSameOrigin(okHandler, tsweb.SameOriginConfig{
-		AllowedOrigins: []string{"https://app.example.com"},
-		RequireHTTPS:   true,
-	})
-	if err != nil {
-		t.Fatal(tserr.NilExpected(&tserr.NilExpectedArgs{Op: "RequireSameOrigin", Err: err}))
-	}
-
-	// Cross-site request should return 403 with baseline security headers.
-	crossReq := httptest.NewRequest(http.MethodPost, "/api", nil)
-	crossReq.Host = "app.example.com"
-	crossReq.Header.Set("Sec-Fetch-Site", "cross-site")
-	crossRec := httptest.NewRecorder()
-	h.ServeHTTP(crossRec, crossReq)
-	if crossRec.Code != http.StatusForbidden {
-		t.Errorf("cross-site status = %d, want %d", crossRec.Code, http.StatusForbidden)
-	}
-	if cc := crossRec.Header().Get("Cache-Control"); cc != "no-store" {
-		t.Error(tserr.EqualStr(&tserr.EqualStrArgs{Var: "Cache-Control", Actual: cc, Want: "no-store"}))
-	}
-	if hsts := crossRec.Header().Get("Strict-Transport-Security"); hsts != tsweb.DefaultHSTS {
-		t.Error(tserr.EqualStr(&tserr.EqualStrArgs{Var: "Strict-Transport-Security", Actual: hsts, Want: tsweb.DefaultHSTS}))
-	}
-	if corp := crossRec.Header().Get("Cross-Origin-Resource-Policy"); corp != "same-origin" {
-		t.Error(tserr.EqualStr(&tserr.EqualStrArgs{Var: "Cross-Origin-Resource-Policy", Actual: corp, Want: "same-origin"}))
-	}
-
-	// Same-origin request matching the allowlist should pass through to the wrapped handler.
-	sameReq := httptest.NewRequest(http.MethodPost, "/api", nil)
-	sameReq.Host = "internal.run.app"
-	sameReq.Header.Set("Sec-Fetch-Site", "same-origin")
-	sameReq.Header.Set("Origin", "https://app.example.com")
-	sameRec := httptest.NewRecorder()
-	h.ServeHTTP(sameRec, sameReq)
-	if sameRec.Code != http.StatusOK {
-		t.Errorf("same-origin status = %d, want %d", sameRec.Code, http.StatusOK)
-	}
-}
-
-// TestSecurityHeadersNilWriter verifies header helpers safely ignore nil ResponseWriters.
-func TestSecurityHeadersNilWriter(t *testing.T) {
-	tsweb.SetSecurityHeaders(nil)
+// TestSetDocumentHeaders verifies baseline and document headers, CSP fallback, and nil writer handling.
+func TestSetDocumentHeaders(t *testing.T) {
+	// Verify nil ResponseWriter is ignored safely.
 	tsweb.SetDocumentHeaders(nil, "")
+
+	// Define table-driven CSP header cases.
+	tests := []struct {
+		name    string // Test case label.
+		csp     string // Caller-supplied CSP value.
+		wantCSP string // Expected Content-Security-Policy header.
+	}{
+		{name: "blank defaults to DefaultCSP", csp: "  ", wantCSP: tsweb.DefaultCSP},
+		{name: "custom CSP trimmed and applied", csp: " default-src 'self' ", wantCSP: "default-src 'self'"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			tsweb.SetDocumentHeaders(rec, tc.csp)
+			if cc := rec.Header().Get("Cache-Control"); cc != "no-store" {
+				t.Error(tserr.EqualStr(&tserr.EqualStrArgs{Var: "Cache-Control", Actual: cc, Want: "no-store"}))
+			}
+			if hsts := rec.Header().Get("Strict-Transport-Security"); hsts != lpsrv.DefaultHSTS {
+				t.Error(tserr.EqualStr(&tserr.EqualStrArgs{Var: "Strict-Transport-Security", Actual: hsts, Want: lpsrv.DefaultHSTS}))
+			}
+			if coop := rec.Header().Get("Cross-Origin-Opener-Policy"); coop != "same-origin" {
+				t.Error(tserr.EqualStr(&tserr.EqualStrArgs{Var: "Cross-Origin-Opener-Policy", Actual: coop, Want: "same-origin"}))
+			}
+			if csp := rec.Header().Get("Content-Security-Policy"); csp != tc.wantCSP {
+				t.Error(tserr.EqualStr(&tserr.EqualStrArgs{Var: "Content-Security-Policy", Actual: csp, Want: tc.wantCSP}))
+			}
+		})
+	}
 }
