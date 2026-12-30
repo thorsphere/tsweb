@@ -10,7 +10,7 @@ package, not an application or framework.
 | File | Responsibility |
 | --- | --- |
 | [`doc.go`](doc.go) | Package-level Go documentation overview. |
-| [`security.go`](security.go) | Baseline response security and document headers (`SetSecurityHeaders`, `SetDocumentHeaders`, `DefaultCSP`, `DefaultHSTS`) and same-origin CSRF validation (`SameOriginConfig`, `IsSameOriginRequest`, `RequireSameOrigin`). |
+| [`security.go`](security.go) | Document security headers (`SetDocumentHeaders`, `DefaultCSP`) layering `Cross-Origin-Opener-Policy` and `Content-Security-Policy` onto `lpsrv.SetSecurityHeaders`. |
 | [`shell.go`](shell.go) | Web shell registration (`Register`, `Config`, `Asset`), safe login redirect helper (`RedirectToLogin`), immutable static byte handler (`StaticBytesHandler`), and embedded asset loading. |
 | [`assets/tsweb.css`](assets/tsweb.css) | Bundled base stylesheet wrapped in `@layer tsweb` with light/dark CSS custom properties and `ts-*` utility classes. |
 | [`assets/signed-out.html`](assets/signed-out.html) | Bundled HTML template for the shared signed-out landing page. |
@@ -32,12 +32,6 @@ package, not an application or framework.
 - **Secret and error redaction:** Never include environment values, secrets,
   URLs, untrusted `Origin` values, authorization codes, tokens, or raw response
   bodies in returned errors or `tslog` warnings.
-- **Fail-closed same-origin validation:** `IsSameOriginRequest` and
-  `RequireSameOrigin` must reject `nil` requests, missing `Sec-Fetch-Site` and
-  `Origin` headers, duplicate/empty/malformed headers, non-`same-origin` Fetch
-  Metadata values, and `http` origins when `RequireHTTPS` is `true` or
-  `r.TLS != nil`. `Origin: null` is permitted only when `Sec-Fetch-Site` is
-  explicitly `same-origin`.
 - **Open-redirect and route safety:** Route paths and `RedirectToLogin` targets
   must start with a single `/` (rejecting protocol-relative `//...` paths) and
   must not contain embedded whitespace or backslashes.
@@ -50,8 +44,8 @@ package, not an application or framework.
   `application/octet-stream` and blank `Cache-Control` to `no-store`. Render
   the signed-out page with `html/template` so `AppName` and paths are escaped.
 - **Strict baseline headers:** Document and asset responses must carry the
-  headers set by `SetSecurityHeaders` / `SetDocumentHeaders` (defaulting CSP
-  to `DefaultCSP` and HSTS to `DefaultHSTS`).
+  headers set by `SetDocumentHeaders` (applying `lpsrv.SetSecurityHeaders` and
+  defaulting CSP to `DefaultCSP`).
 
 ## Quality and coding style
 
