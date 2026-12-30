@@ -121,11 +121,24 @@ func TestRegisterShell(t *testing.T) {
 		}
 	}
 
-	// Verify signed-out page renders the configured AppName and CSP header.
+	// Verify signed-out page renders the configured AppName, default asset paths, and CSP header.
 	signedOutRec := httptest.NewRecorder()
 	mux.ServeHTTP(signedOutRec, httptest.NewRequest(http.MethodGet, tsweb.DefaultSignedOutPath, nil))
-	if !strings.Contains(signedOutRec.Body.String(), "Demo App") {
-		t.Errorf("signed-out page missing AppName; body=%q", signedOutRec.Body.String())
+	soBody := signedOutRec.Body.String()
+	if !strings.Contains(soBody, "Demo App") {
+		t.Errorf("signed-out page missing AppName; body=%q", soBody)
+	}
+	if !strings.Contains(soBody, `href="`+tsweb.SharedCSSPath+`"`) {
+		t.Errorf("signed-out page missing default CSSPath; body=%q", soBody)
+	}
+	if !strings.Contains(soBody, `href="`+tsweb.SharedFaviconPath+`"`) {
+		t.Errorf("signed-out page missing default FaviconPath; body=%q", soBody)
+	}
+	if !strings.Contains(soBody, `class="ts-btn-primary"`) {
+		t.Errorf("signed-out page missing prefixed class ts-btn-primary; body=%q", soBody)
+	}
+	if cc := signedOutRec.Header().Get("Cache-Control"); cc != "no-store" {
+		t.Error(tserr.EqualStr(&tserr.EqualStrArgs{Var: "signed-out Cache-Control", Actual: cc, Want: "no-store"}))
 	}
 	if csp := signedOutRec.Header().Get("Content-Security-Policy"); csp != tsweb.DefaultCSP {
 		t.Error(tserr.EqualStr(&tserr.EqualStrArgs{Var: "Content-Security-Policy", Actual: csp, Want: tsweb.DefaultCSP}))
@@ -138,6 +151,15 @@ func TestRegisterShell(t *testing.T) {
 	}
 	if corp := signedOutRec.Header().Get("Cross-Origin-Resource-Policy"); corp != "same-origin" {
 		t.Error(tserr.EqualStr(&tserr.EqualStrArgs{Var: "Cross-Origin-Resource-Policy", Actual: corp, Want: "same-origin"}))
+	}
+
+	// Verify shared public CSS and favicon use DefaultPublicCacheControl.
+	for _, assetPath := range []string{tsweb.SharedCSSPath, tsweb.SharedFaviconPath} {
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, assetPath, nil))
+		if cc := rec.Header().Get("Cache-Control"); cc != tsweb.DefaultPublicCacheControl {
+			t.Error(tserr.EqualStr(&tserr.EqualStrArgs{Var: assetPath + " Cache-Control", Actual: cc, Want: tsweb.DefaultPublicCacheControl}))
+		}
 	}
 
 	// Verify protected app asset redirects unauthenticated browsers to login.
@@ -187,6 +209,14 @@ func TestRegisterValidation(t *testing.T) {
 		{
 			name: "backslash in logout path",
 			cfg:  tsweb.Config{Auth: auth, LogoutPath: `/auth\logout`},
+		},
+		{
+			name: "protocol-relative css path",
+			cfg:  tsweb.Config{Auth: auth, CSSPath: "//cdn.example.com/tsweb.css"},
+		},
+		{
+			name: "relative favicon path",
+			cfg:  tsweb.Config{Auth: auth, FaviconPath: "favicon.svg"},
 		},
 		{
 			name: "empty asset route",
@@ -252,15 +282,19 @@ func TestRegisterValidation(t *testing.T) {
 
 // TestRegisterCustomFaviconAndRoutes verifies custom route overrides, favicon replacement, and XSS escaping.
 func TestRegisterCustomFaviconAndRoutes(t *testing.T) {
-	// Prepare a custom SVG favicon, public script asset, and extensionless binary asset.
+	// Prepare a custom SVG favicon, custom CSS, public script asset, and extensionless binary asset.
 	customSVG := "<svg><text>custom</text></svg>"
+	customCSS := ".ts-card { border-width: 2px; }"
 	appFS := fstest.MapFS{
 		"favicon.svg": {Data: []byte(customSVG)},
+		"custom.css":  {Data: []byte(customCSS)},
 		"app.js":      {Data: []byte("console.log('hi')")},
 		"blob":        {Data: []byte("binary")},
 	}
-	// Register shell with custom routes, custom CSP, and HTML-special AppName.
+	// Register shell with custom routes, custom CSS/favicon paths, custom CSP, and HTML-special AppName.
 	customCSP := "default-src 'self'"
+	customCSSPath := "/sub/assets/tsweb.css"
+	customFaviconPath := "/sub/assets/favicon.svg"
 	mux := http.NewServeMux()
 	err := tsweb.Register(mux, tsweb.Config{
 		AppName:       `Demo <script>alert(1)</script>`,
@@ -270,9 +304,12 @@ func TestRegisterCustomFaviconAndRoutes(t *testing.T) {
 		CallbackPath:  "/custom/callback",
 		LogoutPath:    "/custom/logout",
 		SignedOutPath: "/custom/signed-out",
+		CSSPath:       customCSSPath,
+		FaviconPath:   customFaviconPath,
 		CSP:           customCSP,
 		Assets: []tsweb.Asset{
-			{Route: " " + tsweb.SharedFaviconPath + " ", FS: appFS, File: "favicon.svg", ContentType: "image/svg+xml", Public: true},
+			{Route: " " + customFaviconPath + " ", FS: appFS, File: "favicon.svg", ContentType: "image/svg+xml", Public: true},
+			{Route: customCSSPath, FS: appFS, File: "custom.css", ContentType: "text/css; charset=utf-8", CacheControl: "public, max-age=3600", Public: true},
 			{Route: "/assets/app.js", FS: appFS, File: "app.js", Public: true},
 			{Route: "/assets/blob", FS: appFS, File: "blob", Public: true},
 		},
@@ -297,12 +334,25 @@ func TestRegisterCustomFaviconAndRoutes(t *testing.T) {
 
 	// Verify custom favicon overrides the embedded default even with surrounding whitespace.
 	favRec := httptest.NewRecorder()
-	mux.ServeHTTP(favRec, httptest.NewRequest(http.MethodGet, tsweb.SharedFaviconPath, nil))
+	mux.ServeHTTP(favRec, httptest.NewRequest(http.MethodGet, customFaviconPath, nil))
 	if favRec.Code != http.StatusOK {
-		t.Errorf("GET %s status = %d, want %d", tsweb.SharedFaviconPath, favRec.Code, http.StatusOK)
+		t.Errorf("GET %s status = %d, want %d", customFaviconPath, favRec.Code, http.StatusOK)
 	}
 	if favRec.Body.String() != customSVG {
 		t.Error(tserr.EqualStr(&tserr.EqualStrArgs{Var: "favicon body", Actual: favRec.Body.String(), Want: customSVG}))
+	}
+
+	// Verify custom CSS override and explicit Cache-Control header.
+	cssRec := httptest.NewRecorder()
+	mux.ServeHTTP(cssRec, httptest.NewRequest(http.MethodGet, customCSSPath, nil))
+	if cssRec.Code != http.StatusOK {
+		t.Errorf("GET %s status = %d, want %d", customCSSPath, cssRec.Code, http.StatusOK)
+	}
+	if cssRec.Body.String() != customCSS {
+		t.Error(tserr.EqualStr(&tserr.EqualStrArgs{Var: "css body", Actual: cssRec.Body.String(), Want: customCSS}))
+	}
+	if cc := cssRec.Header().Get("Cache-Control"); cc != "public, max-age=3600" {
+		t.Error(tserr.EqualStr(&tserr.EqualStrArgs{Var: "css Cache-Control", Actual: cc, Want: "public, max-age=3600"}))
 	}
 
 	// Verify blank ContentType infers JavaScript MIME type from the .js extension.
@@ -319,7 +369,7 @@ func TestRegisterCustomFaviconAndRoutes(t *testing.T) {
 		t.Error(tserr.EqualStr(&tserr.EqualStrArgs{Var: "Content-Type", Actual: ct, Want: "application/octet-stream"}))
 	}
 
-	// Verify signed-out page escapes AppName, uses custom LoginPath, and sends custom CSP.
+	// Verify signed-out page escapes AppName, uses custom LoginPath/CSSPath/FaviconPath, and sends custom CSP.
 	soRec := httptest.NewRecorder()
 	mux.ServeHTTP(soRec, httptest.NewRequest(http.MethodGet, "/custom/signed-out", nil))
 	if soRec.Header().Get("Content-Security-Policy") != customCSP {
@@ -331,6 +381,12 @@ func TestRegisterCustomFaviconAndRoutes(t *testing.T) {
 	}
 	if !strings.Contains(body, `href="/custom/login"`) {
 		t.Errorf("signed-out page missing custom login link; body=%q", body)
+	}
+	if !strings.Contains(body, `href="`+customCSSPath+`"`) {
+		t.Errorf("signed-out page missing custom CSS path; body=%q", body)
+	}
+	if !strings.Contains(body, `href="`+customFaviconPath+`"`) {
+		t.Errorf("signed-out page missing custom favicon path; body=%q", body)
 	}
 }
 
@@ -374,11 +430,11 @@ func TestRedirectToLogin(t *testing.T) {
 	}
 }
 
-// TestStaticBytesHandlerImmutability verifies served bytes cannot be mutated by the caller.
+// TestStaticBytesHandlerImmutability verifies served bytes cannot be mutated by the caller and Cache-Control defaults safely.
 func TestStaticBytesHandlerImmutability(t *testing.T) {
 	// Construct handler and mutate the original slice afterwards.
 	src := []byte("original")
-	h := tsweb.StaticBytesHandler("text/plain; charset=utf-8", src, "")
+	h := tsweb.StaticBytesHandler("text/plain; charset=utf-8", src, "", "")
 	src[0] = 'X'
 
 	// Verify response still serves the original content and baseline headers.
@@ -389,6 +445,9 @@ func TestStaticBytesHandlerImmutability(t *testing.T) {
 	}
 	if rec.Header().Get("X-Content-Type-Options") != "nosniff" {
 		t.Error(tserr.EqualStr(&tserr.EqualStrArgs{Var: "X-Content-Type-Options", Actual: rec.Header().Get("X-Content-Type-Options"), Want: "nosniff"}))
+	}
+	if cc := rec.Header().Get("Cache-Control"); cc != "no-store" {
+		t.Error(tserr.EqualStr(&tserr.EqualStrArgs{Var: "Cache-Control", Actual: cc, Want: "no-store"}))
 	}
 }
 
